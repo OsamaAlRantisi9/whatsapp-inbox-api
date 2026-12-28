@@ -1,0 +1,52 @@
+x-app: &app
+  build: .
+  image: whatsapp-inbox-api
+  restart: unless-stopped
+  environment:
+    DATABASE_URL: postgres://inbox:${POSTGRES_PASSWORD:?copy .env.example to .env first}@db:5432/inbox
+    REDIS_URL: redis://redis:6379
+    WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:?}
+    WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:?}
+    INBOX_API_KEY: ${INBOX_API_KEY:?}
+    LLM_API_URL: ${LLM_API_URL:-}
+    LLM_API_KEY: ${LLM_API_KEY:-}
+    LLM_MODEL: ${LLM_MODEL:-}
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  api:
+    <<: *app
+    ports: ['3000:3000']
+
+  worker:
+    <<: *app
+    command: ['node', 'dist/worker.js']
+
+  # The database and Redis have no open ports: only the two programs above can reach them.
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: inbox
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: inbox
+    volumes: ['db:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U inbox -d inbox -h 127.0.0.1']
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # A full Redis must refuse new jobs, not throw old ones away.
+    command: ['redis-server', '--maxmemory-policy', 'noeviction']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      retries: 30
+
+volumes:
+  db:
